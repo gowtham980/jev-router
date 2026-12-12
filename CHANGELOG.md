@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.9 — OpenClaw 2026.12.10 compatibility
+
+- Extend peer and plugin-API compatibility through 2026.12.10 and pin the build SDK to that version.
+- Declare read-only conversation access so normal installation consent admits routing and telemetry hooks.
+
 ## 0.4.8 — OpenClaw November compatibility and selective routing
 
 - Declare a bounded plugin-API and peer range for OpenClaw 2026.9.8 through the 2026.11 stable line (`<2026.12.0`), with local source verification on 2026.10.5 and 2026.11.7.

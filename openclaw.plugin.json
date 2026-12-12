@@ -2,7 +2,7 @@
   "id": "jev-router",
   "name": "Jev Router",
   "description": "Provider-neutral Jev routing with honest runtime telemetry.",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "configContracts": {
     "secretInputs": {
       "paths": [
@@ -175,9 +175,9 @@
     "onStartup": true
   },
   "controlUi": {
-    "entry": "dist/control-ui/73a308e4261b4a02fbeb774e7b71a73423343af3a8a4f8558c106bb7912638ff/index.js",
+    "entry": "dist/control-ui/d3e67b8cd9eb99efa6b7dbe93d0b92c4e55351fc0762920bd298fd868392df63/index.js",
     "styles": [
-      "dist/control-ui/73a308e4261b4a02fbeb774e7b71a73423343af3a8a4f8558c106bb7912638ff/index.css"
+      "dist/control-ui/d3e67b8cd9eb99efa6b7dbe93d0b92c4e55351fc0762920bd298fd868392df63/index.css"
     ]
   },
   "doctorContract": {
@@ -186,6 +186,9 @@
   "contracts": {
     "tools": [
       "jev_router_preview"
+    ],
+    "conversationAccess": [
+      "read"
     ]
   },
   "toolMetadata": {

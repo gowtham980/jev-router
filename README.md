@@ -224,15 +224,16 @@ openclaw plugins disable jev-router
 Then follow the CLI's reload instructions. No model defaults need restoration.
 Remove the plugin using the normal OpenClaw uninstaller if desired.
 
-## 0.4.6 release status
+## Release compatibility
 
 A local archive install may show a provenance-invalid trust label because it has no ClawHub provenance; the plugin can still load. Do not present that label as a verified publisher identity. Publish the tested artifact and its SHA-256 together, and repeat the install check against the distributed file.
 
-The declared plugin-API range is `>=2026.9.8 <2026.12.0`; this source was verified
-on OpenClaw 2026.10.5 and 2026.11.7 (verified 2026-11-24).
-The build SDK is pinned to 2026.11.7. Other stable patches were not separately
-tested; prereleases are not admitted by this range or claimed as supported. Future
-monthly APIs require retesting before the range is extended.
+Jev Router 0.4.9 declares OpenClaw `>=2026.9.8 <=2026.12.10` and pins the
+build SDK to 2026.12.10. Earlier stable support is retained; not every patch
+was tested. Prereleases and later stable versions are outside this range.
+Approve the declared read-only conversation capability during installation
+so OpenClaw can admit the routing and telemetry hooks. No per-plugin hook
+permission override is needed on 2026.12.10.
 Auth readiness prefers the asynchronous loader on newer hosts; a read-only
 synchronous fallback remains necessary for older supported SDKs such as
 2026.10.5, which do not export the async loader. An async failure never retries
