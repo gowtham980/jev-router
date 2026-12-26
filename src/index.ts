@@ -11,15 +11,30 @@ import { classifyFailure } from "./insights.js";
 import { fileHistoryStore, HistoryStore, type RecordRow } from "./history.js";
 import { filePreferenceStore, keyedPreferenceStore, type PreferenceStore, type Preferences } from "./preferences.js";
 
-import { profileStatuses, readyProfiles, oncePerRun } from "./readiness.js";
+import { profileStatuses, readyProfiles, supportsReadiness, oncePerRun } from "./readiness.js";
 
 const feature = defineFeaturePlugin({
   contract, name:"Jev Router",
   description:"Provider-neutral Jev routing with honest runtime telemetry.",
   setup(api, events) {
+    // Do not partially register hooks when the feature contract cannot be served.
+    for (const [name,method] of Object.entries({
+      on:api.on, registerService:api.registerService, registerTool:api.registerTool,
+      "session.controls.registerSessionAction":api.session?.controls?.registerSessionAction,
+    })) {
+      if (typeof method!=="function") throw new Error("Jev Router requires OpenClaw API: "+name);
+    }
+    const warned = new Set<string>();
+    const warnOnce = (reason:string) => {
+      if (warned.has(reason)) return;
+      warned.add(reason);
+      api.logger?.warn?.("Jev Router keeping host model: "+reason);
+    };
+    const authSupported=supportsReadiness();
+    if (!authSupported) warnOnce("missing read-only auth readiness API");
     const config = parseConfig(api.pluginConfig);
     if (api.config.gateway?.controlUi?.experimental?.customPlugins !== true) {
-      api.logger?.warn("Jev Router dashboard is hidden until gateway.controlUi.experimental.customPlugins=true; restart the Gateway after enabling it.");
+      api.logger?.warn?.("Jev Router dashboard is hidden until gateway.controlUi.experimental.customPlugins=true; restart the Gateway after enabling it.");
     }
     let exclusions=emptyExclusions();
     let activeProfiles=config.profiles;
@@ -78,7 +93,8 @@ const feature = defineFeaturePlugin({
       ...(d.confidence !== undefined ? {confidence:d.confidence} : {}),
       ...(d.promptTruncated ? {promptTruncated:true} : {}),
     });
-    const eligible = async (agentId?:string,attachments?:{kind:string}[]) => {
+    const eligible = async (agentId?:string,attachments?:{kind:string}[], unavailable?:()=>void) => {
+      if (!authSupported) return [];
       await loaded;
       const defaults = api.config.agents?.defaults?.modelPolicy?.allow;
       const entries = api.config.agents?.entries;
@@ -87,39 +103,56 @@ const feature = defineFeaturePlugin({
         ? (agent.modelPolicy as {allow?:string[]})?.allow : undefined;
       // Intersect policies; never broaden the host's permissions.
       const pool = candidates({...config,profiles:activeProfiles}, defaults,attachments);
-      return await readyProfiles(candidates({...config,profiles:pool},own,attachments),api.config,agentId);
+      return await readyProfiles(candidates({...config,profiles:pool},own,attachments),api.config,agentId,unavailable);
     };
     api.on("before_model_resolve",async (event,ctx) => {
-      // Do not reroute host fallback attempts, including after the first attempt failed.
-      if (!firstAttempt(ctx.runId)) return;
-      const id = ctx.runId!;
-      const sessionKey=ctx.sessionKey?JSON.stringify([ctx.agentId??"",ctx.sessionKey]):undefined;
-      const previous=continuity.begin(id,sessionKey);
-      await loaded;
-      const excluded=exclusionReason(exclusions,ctx.agentId,ctx.sessionKey);
-      if(excluded){
-        if(sessionKey)continuity.end(sessionKey);
-        await put(make({reason:excluded,latencyMs:0},id,"kept_current"));
+      if (!authSupported) return;
+      if (typeof ctx?.runId!=="string" || !ctx.runId.trim()) {
+        warnOnce("missing run identity");
         return;
       }
-      const revision=preferenceRevision;
-      const profiles=await eligible(ctx.agentId,event.attachments);
-      let decision = pinnedModel
-        ? profiles.some(profile=>profile.model===pinnedModel)
-          ? {profile:profiles.find(profile=>profile.model===pinnedModel)!.id,model:pinnedModel,reason:"operator_pin",latencyMs:0}
-          : {reason:"pinned_model_unavailable",latencyMs:0}
-        : activeContinuity&&sessionKey
-        ? continuationDecision(event.prompt,profiles,previous)??await decide(event.prompt,profiles)
-        : await decide(event.prompt,profiles);
-      if(revision!==preferenceRevision || !continuity.owns(id,sessionKey))decision={reason:"routing_context_changed",latencyMs:decision.latencyMs};
-      const selected=profiles.find(profile=>profile.id===decision.profile && profile.model===decision.model);
-      if(activeContinuity&&selected)continuity.select(id,selected);
-      await put(make(decision,id,decision.model ? (activeMode==="route" ? "override_requested" : "recommended") : "kept_current"));
-      if(activeMode!=="route" || !decision.model || revision!==preferenceRevision || !continuity.owns(id,sessionKey)) return;
-      const slash=decision.model.indexOf("/");
-      // No credential changes and no session mutations. Host still enforces policy/auth.
-      // 2026.9.5 exposes no thinking override here. Never send a made-up field.
-      return {providerOverride:decision.model.slice(0,slash),modelOverride:decision.model.slice(slash+1)};
+      // Do not reroute host fallback attempts, including after the first attempt failed.
+      if (!firstAttempt(ctx.runId)) return;
+      const id = ctx.runId;
+      try {
+        if (typeof event?.prompt!=="string") throw new Error("missing prompt");
+        const sessionKey=ctx.sessionKey?JSON.stringify([ctx.agentId??"",ctx.sessionKey]):undefined;
+        const previous=continuity.begin(id,sessionKey);
+        await loaded;
+        const excluded=exclusionReason(exclusions,ctx.agentId,ctx.sessionKey);
+        if(excluded){
+          if(sessionKey)continuity.end(sessionKey);
+          await put(make({reason:excluded,latencyMs:0},id,"kept_current"));
+          return;
+        }
+        const revision=preferenceRevision;
+        let unavailable=false;
+        const profiles=await eligible(ctx.agentId,event.attachments,()=>{unavailable=true;});
+        if (unavailable) {
+          warnOnce("auth readiness unavailable");
+          await put(make({reason:"auth_readiness_unavailable",latencyMs:0},id,"kept_current"));
+          return;
+        }
+        let decision = pinnedModel
+          ? profiles.some(profile=>profile.model===pinnedModel)
+            ? {profile:profiles.find(profile=>profile.model===pinnedModel)!.id,model:pinnedModel,reason:"operator_pin",latencyMs:0}
+            : {reason:"pinned_model_unavailable",latencyMs:0}
+          : activeContinuity&&sessionKey
+          ? continuationDecision(event.prompt,profiles,previous)??await decide(event.prompt,profiles)
+          : await decide(event.prompt,profiles);
+        if(revision!==preferenceRevision || !continuity.owns(id,sessionKey))decision={reason:"routing_context_changed",latencyMs:decision.latencyMs};
+        const selected=profiles.find(profile=>profile.id===decision.profile && profile.model===decision.model);
+        if(activeContinuity&&selected)continuity.select(id,selected);
+        await put(make(decision,id,decision.model ? (activeMode==="route" ? "override_requested" : "recommended") : "kept_current"));
+        if(activeMode!=="route" || !decision.model || revision!==preferenceRevision || !continuity.owns(id,sessionKey)) return;
+        const slash=decision.model.indexOf("/");
+        // No credential changes and no session mutations. Host still enforces policy/auth.
+        // 2026.9.5 exposes no thinking override here. Never send a made-up field.
+        return {providerOverride:decision.model.slice(0,slash),modelOverride:decision.model.slice(slash+1)};
+      } catch {
+        warnOnce("routing hook failed");
+        await put(make({reason:"routing_hook_failed",latencyMs:0},id,"kept_current"));
+      }
     },{timeoutMs:config.timeoutMs+1000});
     const observe = async (id:string|undefined, model:string, thinking?:string, tokens?:number, inputTokens?:number, outputTokens?:number) => {
       if (!id) return;
@@ -340,6 +373,7 @@ const feature = defineFeaturePlugin({
         try { await credential(api.config,activeJevKey); } catch (error) { credentialStatus=(error as Error).message==="credential_missing" ? "missing" : "unreadable"; }
         return { exclusions, mode:activeMode,optimization:activeOptimization,continuity:activeContinuity,minConfidence:activeMinConfidence,...(pinnedModel?{pinnedModel}:{}),pricing,
         limitations:[
+          ...(!authSupported ? ["Routing disabled: missing read-only auth readiness API."] : []),
           "Thinking selection is advisory: this host has no per-turn thinking override hook.",
           "Locked native sessions skip model routing. Observed-only records are not routing successes.",
           "Known unusable auth profiles are excluded. Unknown readiness keeps the current model; network health is not guaranteed.",

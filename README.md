@@ -228,9 +228,17 @@ Remove the plugin using the normal OpenClaw uninstaller if desired.
 
 A local archive install may show a provenance-invalid trust label because it has no ClawHub provenance; the plugin can still load. Do not present that label as a verified publisher identity. Publish the tested artifact and its SHA-256 together, and repeat the install check against the distributed file.
 
-Jev Router 0.4.9 declares OpenClaw `>=2026.9.8 <=2026.12.10` and pins the
-build SDK to 2026.12.10. Earlier stable support is retained; not every patch
-was tested. Prereleases and later stable versions are outside this range.
+Jev Router 0.4.10 declares OpenClaw `>=2026.9.8` for both the peer and
+plugin API. The build SDK stays pinned to 2026.12.10. Future stable hosts
+are eligible, not certified; prereleases are not targeted. This does not
+change the metadata of previously distributed archives.
+OpenClaw can reject metadata, trust, consent, or SDK imports before setup;
+Jev cannot diagnose or recover those failures from inside the plugin.
+Check host installation and runtime inspection diagnostics first.
+Missing registration APIs stop setup before routing hooks are attached.
+Missing read-only auth APIs disable routing; failed readiness or routing
+keeps the host selection and emits a redacted warning once per reason per
+registration. Hook registration alone does not prove admission or dispatch.
 Approve the declared read-only conversation capability during installation
 so OpenClaw can admit the routing and telemetry hooks. No per-plugin hook
 permission override is needed on 2026.12.10.

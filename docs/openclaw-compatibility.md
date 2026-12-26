@@ -1,4 +1,38 @@
-# OpenClaw compatibility verification — 2026-11-24
+# OpenClaw compatibility
+
+The unreleased candidate uses `>=2026.9.8` for both peer and plugin API metadata.
+This preserves the established stable minimum without predicting a future
+breaking version. Build and test with the pinned 2026.12.10 SDK; test the
+same archive separately on newer hosts. Older releases keep their own bounds.
+
+Verify with isolated HOME, state and configuration. Run the tests, release
+audit, dashboard audit, build and validation. Pack once, verify its digest,
+and install that exact file on each host. Confirm capability consent is
+required, grant only the declared capability, inspect admitted hooks and
+compare the selected model with an independent synthetic provider request.
+Never infer permission from API presence. Metadata, SDK import, trust or
+admission failures are host diagnostics; plugin code cannot repair them.
+An absent required registration method stops setup. A missing auth API
+disables overrides; transient auth failures are retried on later runs.
+`auth_readiness_unavailable` and `routing_hook_failed` mean the host retained
+selection, not that its eventual inference succeeded.
+
+## Isolated candidate verification — 2026-12-26
+
+Forward compatibility changes released in 0.4.10; the published 0.4.9 package is unchanged.
+On both 2026.12.10 (0f68edc) and 2026.12.21 (65b513a), 56 tests,
+14 synthetic release checks, build, validation and dashboard audit passed.
+The same archive built on 2026.12.10 (SHA-256
+`5c69dfd1b1df8646ea0f19715dcbcbd4fa0a380d92396fe55ceb615632d3b67c`)
+was installed interactively in separate private states. Each host prompted
+for local source trust and capability consent, reported accepted conversation
+access and loaded eight typed hooks without permission overrides.
+Both embedded turns started with `vllm/base`; a synthetic classifier chose
+`target`, the host reported `vllm/target`, and independent loopback servers
+received `/v1/chat/completions` for `target` and returned `fixture-ok`.
+No external inference, publisher verification or live Gateway was tested.
+
+## Historical verification — 2026-11-24
 
 ## Versions and declarations
 

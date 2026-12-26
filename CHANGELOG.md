@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.10 — OpenClaw forward compatibility
+
+- Retain OpenClaw 2026.9.8 as the peer and plugin API floor without a release ceiling. Keep the 2026.12.10 build pin.
+- Check registration and auth capabilities; keep the host model on routing failures and report redacted diagnostics.
+
 ## 0.4.9 — OpenClaw 2026.12.10 compatibility
 
 - Extend peer and plugin-API compatibility through 2026.12.10 and pin the build SDK to that version.

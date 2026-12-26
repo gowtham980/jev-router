@@ -10,6 +10,14 @@ type ReadStore = (agentDir: string, options: {
 }) => Promise<AuthStore>;
 type ModelProbe = {id:string;model:string};
 
+// Check public exports rather than a version or a guessed permission flag.
+export function supportsReadiness(sdk: Record<string,unknown> = agentRuntime) {
+  return ["resolveAgentDir","resolveDefaultAgentId","resolveAuthProfileOrder","isProfileInCooldown"]
+    .every(name=>typeof sdk[name]==="function") &&
+    (typeof sdk.loadAuthProfileStoreForRuntimeAsync==="function" ||
+      (sdk.loadAuthProfileStoreForRuntimeAsync===undefined && typeof sdk.loadAuthProfileStoreForRuntime==="function"));
+}
+
 // Only read host-owned credential state. No refresh, writes, keychain prompts or secrets in results.
 export const hostAuth = {
   async readStore(cfg: HostConfig, agentId?: string): Promise<AuthStore> {
@@ -31,13 +39,13 @@ export function filterReadyProfiles<T extends ModelProbe>(profiles: T[], cfg: Ho
     const slash=profile.model.indexOf("/");
     const provider=profile.model.slice(0,slash), model=profile.model.slice(slash+1);
     const ids=resolveAuthProfileOrder({cfg,store,provider,forModel:model,readinessMode:"execution"});
-    return ids.some(id=>!isProfileInCooldown(store,id,now,model));
+    return ids.some(id=>typeof id==="string" && !!id && isProfileInCooldown(store,id,now,model)===false);
   });
 }
-export async function readyProfiles<T extends ModelProbe>(profiles: T[], cfg: HostConfig, agentId?:string): Promise<T[]> {
+export async function readyProfiles<T extends ModelProbe>(profiles: T[], cfg: HostConfig, agentId?:string, unavailable?:()=>void): Promise<T[]> {
   if (!profiles.length) return profiles;
   try { return filterReadyProfiles(profiles,cfg,await hostAuth.readStore(cfg,agentId)); }
-  catch { return []; } // Unknown readiness must not override the host's current selection.
+  catch { unavailable?.(); return []; } // Unknown readiness must not override the host's current selection.
 }
 
 export function profileStatuses(

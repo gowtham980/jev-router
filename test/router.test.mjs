@@ -7,7 +7,7 @@ import {fileHistoryStore,HistoryStore} from "../dist/history.js";
 import {filePreferenceStore} from "../dist/preferences.js";
 import {parseConfig,candidates,continuationDecision,createRouter,modelAllowed,redact,routingExcerpt} from "../dist/router.js";
 import plugin from "../dist/index.js";
-import {hostAuth} from "../dist/readiness.js";
+import {supportsReadiness,hostAuth} from "../dist/readiness.js";
 const profiles=[
  {id:"routine",model:"ollama/kimi-k3:cloud",description:"Routine coding",thinking:"low",cost:"low",quality:"standard",input:["text","image"]},
  {id:"complex",model:"openai/gpt-6-astra",description:"Difficult architecture",thinking:"high",cost:"high",quality:"best",input:["text","image"]},
@@ -98,18 +98,47 @@ function stateStore(name=randomUUID()){
  const values=stores.get(name)??new Map();stores.set(name,values);
  return {async register(key,value){values.delete(key);values.set(key,{key,value,createdAt:Date.now()});},async lookup(key){return values.get(key)?.value;},async entries(){return [...values.values()];},async clear(){values.clear();}};
 }
-function harness(mode="observe",historyName=randomUUID(),initialProfiles=[]){
+function harness(mode="observe",historyName=randomUUID(),initialProfiles=[],warnings=[]){
  const hooks={},actions={},services=[];
  // Exact fixture models are catalogued without relying on host discovery/cache state.
  // Wildcard routing policy remains covered by the allow-policy test and release audit.
  const hostConfig={agents:{defaults:{models:{"openai/gpt-6-astra":{},"ollama/kimi-k3:cloud":{}},modelPolicy:{allow:["openai/gpt-6-astra","ollama/kimi-k3:cloud"]}}}};
- plugin.register({id:"jev-router",config:hostConfig,
+ plugin.register({id:"jev-router",config:hostConfig,logger:{warn:m=>warnings.push(m)},
   pluginConfig:{mode,profiles:initialProfiles,jevKey:"synthetic-test-only"},runtime:{state:{openKeyedStore:options=>stateStore(historyName+":"+options.namespace)}},registerService:s=>services.push(s),
   session:{controls:{registerSessionAction:a=>{actions[a.id]=a;}}},
   on:(name,fn)=>{hooks[name]=fn;},registerSessionAction:a=>{actions[a.id]=a;},registerTool:()=>{},
  });
  return {hooks,actions,services,hostConfig};
 }
+test("missing registration API fails before any routing hook is attached",()=>{
+ let attached=false;
+ assert.throws(()=>plugin.register({id:"jev-router",registerService(){},registerTool(){},on(){attached=true;}}),/session.controls.registerSessionAction/);
+ assert.equal(attached,false);
+});
+test("readiness needs callable public APIs and never downgrades a malformed async loader",()=>{
+ const fn=()=>{};
+ const sdk={resolveAgentDir:fn,resolveDefaultAgentId:fn,resolveAuthProfileOrder:fn,isProfileInCooldown:fn};
+ assert.equal(supportsReadiness(sdk),false);
+ assert.equal(supportsReadiness({...sdk,loadAuthProfileStoreForRuntimeAsync:fn}),true);
+ sdk.loadAuthProfileStoreForRuntime=fn;
+ assert.equal(supportsReadiness(sdk),true);
+ assert.equal(supportsReadiness({...sdk,loadAuthProfileStoreForRuntimeAsync:null}),false);
+ assert.equal(supportsReadiness({...sdk,isProfileInCooldown:undefined}),false);
+});
+test("host drift keeps the host model with bounded redacted diagnostics",async t=>{
+ const warnings=[];
+ const {hooks,actions}=harness("route",randomUUID(),profiles,warnings);
+ t.mock.method(hostAuth,"readStore",async()=>{throw Error("private-error");});
+ for(const runId of ["a","b"])assert.equal(await hooks.before_model_resolve({prompt:"private-input"},{runId}),undefined);
+ assert.equal(await hooks.before_model_resolve({}, {runId:"bad"}),undefined);
+ assert.equal(await hooks.before_model_resolve({prompt:"private-input"},{}),undefined);
+ const {result}=await actions.snapshot.handler({payload:{}});
+ assert.equal(result.records.find(r=>r.id==="a").reason,"auth_readiness_unavailable");
+ assert.equal(result.records.find(r=>r.id==="bad").reason,"routing_hook_failed");
+ assert.ok(result.records.every(r=>r.status==="kept_current"));
+ assert.equal(warnings.filter(m=>m.includes("auth readiness unavailable")).length,1);
+ assert.doesNotMatch(JSON.stringify([warnings,result.records]),/private-/);
+});
 test("plugin operations enforce scopes and report native-hook gaps",async()=>{
  const {hooks,actions}=harness();
  assert.deepEqual(actions.snapshot.requiredScopes,["operator.read"]);
